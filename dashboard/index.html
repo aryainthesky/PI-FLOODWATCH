@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FloodWatch — Dashboard Peringatan Banjir</title>
+
+  <!-- Chart.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+
+  <!-- MQTT.js via WebSocket -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.3.4/mqtt.min.js"></script>
+
+  <!-- Google Fonts -->
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Stylesheet -->
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+
+  <!-- ═══════════════════════════════════════════
+       TOPBAR
+  ════════════════════════════════════════════ -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">🌊</div>
+      <div class="brand-info">
+        <h1>FloodWatch </h1>
+        <p>Sistem Peringatan Banjir</p>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div class="conn-pill" id="connPill">
+        <span class="conn-dot" id="connDot"></span>
+        <span id="connLabel">Menghubungkan...</span>
+      </div>
+      <div class="clock" id="clock">00:00:00</div>
+    </div>
+  </header>
+
+  <!-- ═══════════════════════════════════════════
+       STATUS BANNER
+  ════════════════════════════════════════════ -->
+  <div class="banner" id="banner">
+    <div class="banner-level" id="bannerLevel">AMAN</div>
+
+    <div class="banner-info">
+      <strong id="bannerJudul">Kondisi Normal</strong>
+      <span   id="bannerPesan">Tinggi air dalam batas aman.</span>
+    </div>
+
+    <div class="banner-persen">
+      <div class="persen-angka" id="bannerPersen">0<sup>%</sup></div>
+      <div class="persen-label">kapasitas saluran</div>
+    </div>
+
+    <div class="banner-meta">
+      <span id="bannerTanggal">—</span>
+      <span id="bannerWaktu">—</span>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════
+       KARTU METRIK
+  ════════════════════════════════════════════ -->
+  <div class="kartu-grid">
+
+    <div class="kartu">
+      <div class="kartu-label">Tinggi Air</div>
+      <div class="kartu-nilai" id="kTinggi">—<sup>cm</sup></div>
+      <div class="kartu-trend" id="kTrend">—</div>
+    </div>
+
+    <div class="kartu">
+      <div class="kartu-label">Jarak Sensor</div>
+      <div class="kartu-nilai" id="kJarak">—<sup>cm</sup></div>
+      <div class="kartu-sub">ke permukaan air</div>
+    </div>
+
+    <div class="kartu">
+      <div class="kartu-label">Kecepatan Naik</div>
+      <div class="kartu-nilai" id="kKecepatan">—<sup>cm/m</sup></div>
+      <div class="kartu-sub">rata-rata real-time</div>
+    </div>
+
+    <div class="kartu">
+      <div class="kartu-label">Notif Telegram</div>
+      <div class="kartu-nilai" id="kNotif">0<sup>notif</sup></div>
+      <div class="kartu-sub"  id="kNotifWaktu">—</div>
+    </div>
+
+  </div>
+
+  <!-- ═══════════════════════════════════════════
+       KONTEN UTAMA (Chart + Panel Kanan)
+  ════════════════════════════════════════════ -->
+  <div class="konten-utama">
+
+    <!-- Grafik -->
+    <div class="panel chart-panel">
+      <div class="panel-header">
+        <span class="panel-judul">Grafik Tinggi Air Real-time</span>
+        <span class="badge" id="badgeLive">● LIVE</span>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="chartGrafik"></canvas>
+      </div>
+    </div>
+
+    <!-- Panel kanan -->
+    <div class="panel-kanan">
+
+      <!-- Gauge -->
+      <div class="panel">
+        <div class="panel-header">
+          <span class="panel-judul">Level Kapasitas</span>
+        </div>
+        <div class="gauge-wrap">
+          <canvas id="chartGauge" width="220" height="120"></canvas>
+        </div>
+        <div class="level-indikator">
+          <div class="lvl-box lvl-aman   active" id="lvlAman"  >AMAN<br><small>0–30%</small></div>
+          <div class="lvl-box lvl-siaga"         id="lvlSiaga" >SIAGA<br><small>30–60%</small></div>
+          <div class="lvl-box lvl-bahaya"        id="lvlBahaya">BAHAYA<br><small>60–85%</small></div>
+          <div class="lvl-box lvl-kritis"        id="lvlKritis">KRITIS<br><small>&gt;85%</small></div>
+        </div>
+      </div>
+
+      <!-- Telegram Alert -->
+      <div class="panel">
+        <div class="panel-header">
+          <span class="panel-judul">🔔 Telegram Alert</span>
+          <span class="badge">BOT API</span>
+        </div>
+        <div class="tg-form">
+          <input class="input" id="tgToken"  type="password" placeholder="Bot Token (1234:ABCdef...)" />
+          <div class="input-row">
+            <input class="input" id="tgChatId" placeholder="Chat ID" />
+            <button class="btn btn-outline" onclick="telegramTest()">Test</button>
+          </div>
+          <div class="input-row">
+            <label class="input-label">Kirim notif saat:</label>
+            <select class="input select" id="tgLevel">
+              <option value="SIAGA">Siaga ≥ 30%</option>
+              <option value="BAHAYA">Bahaya ≥ 60%</option>
+              <option value="KRITIS" selected>Kritis ≥ 85%</option>
+            </select>
+          </div>
+          <div class="tg-status" id="tgStatus">
+            <span>⚙</span><span>Belum dikonfigurasi</span>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════
+       TABEL LOG
+  ════════════════════════════════════════════ -->
+  <div class="panel tabel-panel">
+    <div class="panel-header">
+      <span class="panel-judul">📋 Riwayat Data Sensor</span>
+      <div class="tabel-aksi">
+        <button class="btn btn-outline" onclick="logExportCSV()">Export CSV</button>
+        <button class="btn btn-outline" onclick="logHapus()">Hapus Log</button>
+      </div>
+    </div>
+    <div class="tabel-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Tanggal</th>
+            <th>Waktu</th>
+            <th>Tinggi Air (cm)</th>
+            <th>Jarak Sensor (cm)</th>
+            <th>Level (%)</th>
+            <th>Status</th>
+            <th>Telegram</th>
+          </tr>
+        </thead>
+        <tbody id="tabelBody">
+          <tr>
+            <td colspan="8" class="tabel-kosong">Menunggu data dari sensor...</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════
+       DEMO BAR
+  ════════════════════════════════════════════ -->
+  <div class="demo-bar">
+    <span class="badge badge-demo">⚡ DEMO MODE</span>
+
+    <label class="demo-label">Simulasi Tinggi Air</label>
+    <input type="range" id="demoSlider" min="0" max="150" value="30"
+           oninput="demoSetManual(this.value)" />
+    <span class="demo-nilai" id="demoNilai">30 cm</span>
+
+    <button class="btn btn-outline" id="demoAutoBtn" onclick="demoToggleAuto()">▶ Auto</button>
+    <button class="btn btn-outline" onclick="demoKritis()">🚨 Simulasi Kritis</button>
+
+    <div class="demo-kap">
+      <label class="demo-label">Kapasitas:</label>
+      <input type="number" id="kapasitasInput" value="150" min="50" max="500" class="input input-kap" />
+      <span class="demo-label">cm</span>
+    </div>
+  </div>
+
+  <!-- Scripts (urutan penting!) -->
+  <script src="js/config.js"></script>
+  <script src="js/gauge.js"></script>
+  <script src="js/chart.js"></script>
+  <script src="js/dashboard.js"></script>
+  <script src="js/telegram.js"></script>
+  <script src="js/mqtt.js"></script>
+  <script src="js/demo.js"></script>
+
+</body>
+</html>
